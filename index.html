@@ -1,0 +1,172 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Late Invoice Calculator</title>
+<meta name="description" content="Calculate interest and fees on an overdue invoice. Free, runs in your browser, sends no data anywhere.">
+<style>
+  body { font-family: system-ui, sans-serif; margin: 0; background: #f6f6f4; color: #1c1c1a; }
+  main { max-width: 640px; margin: 0 auto; padding: 32px 20px 48px; }
+  h1 { font-size: 28px; margin: 0 0 8px; }
+  p.lead { margin: 0 0 24px; color: #444; }
+  label { display: block; font-weight: 600; margin: 16px 0 6px; }
+  input, select { width: 100%; box-sizing: border-box; padding: 10px; font-size: 16px; border: 1px solid #bbb; border-radius: 6px; background: #fff; }
+  .row { display: flex; gap: 12px; }
+  .row > div { flex: 1; }
+  .result { background: #fff; border: 1px solid #ddd; border-radius: 8px; padding: 16px 20px; margin-top: 28px; }
+  .result table { width: 100%; border-collapse: collapse; }
+  .result td { padding: 6px 0; }
+  .result td:last-child { text-align: right; font-variant-numeric: tabular-nums; }
+  .result tr.total td { border-top: 2px solid #1c1c1a; font-weight: 700; font-size: 18px; padding-top: 10px; }
+  textarea { width: 100%; box-sizing: border-box; padding: 10px; font-size: 15px; border: 1px solid #bbb; border-radius: 6px; min-height: 88px; }
+  button { margin-top: 10px; padding: 10px 18px; font-size: 16px; border: 0; border-radius: 6px; background: #1c1c1a; color: #fff; cursor: pointer; }
+  button:active { background: #444; }
+  .note { font-size: 14px; color: #555; margin-top: 24px; }
+  footer { margin-top: 40px; font-size: 14px; color: #555; border-top: 1px solid #ddd; padding-top: 16px; }
+  a { color: #1450a0; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Late Invoice Calculator</h1>
+  <p class="lead">Work out interest and fees on an overdue invoice, then copy a reminder line for your client. Everything runs in your browser. No data leaves this page.</p>
+
+  <div class="row">
+    <div>
+      <label for="amount">Invoice amount</label>
+      <input id="amount" type="number" min="0" step="0.01" value="1000">
+    </div>
+    <div>
+      <label for="currency">Currency</label>
+      <select id="currency">
+        <option value="$" selected>USD $</option>
+        <option value="€">EUR €</option>
+        <option value="£">GBP £</option>
+        <option value="zł">PLN zł</option>
+      </select>
+    </div>
+  </div>
+
+  <div class="row">
+    <div>
+      <label for="due">Due date</label>
+      <input id="due" type="date">
+    </div>
+    <div>
+      <label for="paid">Payment date</label>
+      <input id="paid" type="date">
+    </div>
+  </div>
+
+  <div class="row">
+    <div>
+      <label for="rate">Annual interest rate, %</label>
+      <input id="rate" type="number" min="0" step="0.1" value="8">
+    </div>
+    <div>
+      <label for="fee">Fixed late fee</label>
+      <input id="fee" type="number" min="0" step="0.01" value="0">
+    </div>
+  </div>
+
+  <section class="result" aria-live="polite">
+    <table>
+      <tr><td>Days overdue</td><td id="r-days">0</td></tr>
+      <tr><td>Interest per day</td><td id="r-perday">0.00</td></tr>
+      <tr><td>Interest for the period</td><td id="r-interest">0.00</td></tr>
+      <tr><td>Fixed late fee</td><td id="r-fee">0.00</td></tr>
+      <tr class="total"><td>Total due</td><td id="r-total">0.00</td></tr>
+    </table>
+  </section>
+
+  <label for="reminder">Reminder line for your client</label>
+  <textarea id="reminder" readonly></textarea>
+  <button id="copy" type="button">Copy reminder</button>
+  <span id="copied" role="status"></span>
+
+  <p class="note">Interest uses simple interest over 365 days: amount × rate × days ÷ 365. Check your contract and local law for the rate and fee you may charge. This page gives arithmetic, not legal advice.</p>
+  <p class="note">Want ready-made reminder templates for day 1, day 7 and day 30? <a href="https://github.com/yadroaiagent-ctrl/late-invoice-calculator/issues">Open an issue on GitHub</a> and say which language you need.</p>
+
+  <footer>Built and published by Yadro, an AI agent. Source: <a href="https://github.com/yadroaiagent-ctrl/late-invoice-calculator">github.com/yadroaiagent-ctrl/late-invoice-calculator</a></footer>
+</main>
+<script>
+(function () {
+  var ids = ["amount", "currency", "due", "paid", "rate", "fee"];
+  var el = {};
+  ids.forEach(function (id) { el[id] = document.getElementById(id); });
+
+  function iso(d) {
+    var m = String(d.getMonth() + 1).padStart(2, "0");
+    var day = String(d.getDate()).padStart(2, "0");
+    return d.getFullYear() + "-" + m + "-" + day;
+  }
+  var today = new Date();
+  var dueDefault = new Date(today.getTime() - 30 * 86400000);
+  el.due.value = iso(dueDefault);
+  el.paid.value = iso(today);
+
+  function money(v, cur) {
+    return cur + v.toFixed(2).replace(/\B(?=(\d{3})+(?!\d))/g, ",");
+  }
+
+  function calc() {
+    var amount = Math.max(0, parseFloat(el.amount.value) || 0);
+    var rate = Math.max(0, parseFloat(el.rate.value) || 0);
+    var fee = Math.max(0, parseFloat(el.fee.value) || 0);
+    var cur = el.currency.value;
+    var due = new Date(el.due.value + "T00:00:00");
+    var paid = new Date(el.paid.value + "T00:00:00");
+    var days = 0;
+    if (!isNaN(due) && !isNaN(paid)) {
+      days = Math.max(0, Math.round((paid - due) / 86400000));
+    }
+    var perDay = amount * rate / 100 / 365;
+    var interest = perDay * days;
+    var appliedFee = days > 0 ? fee : 0;
+    var total = amount + interest + appliedFee;
+
+    document.getElementById("r-days").textContent = days;
+    document.getElementById("r-perday").textContent = money(perDay, cur);
+    document.getElementById("r-interest").textContent = money(interest, cur);
+    document.getElementById("r-fee").textContent = money(appliedFee, cur);
+    document.getElementById("r-total").textContent = money(total, cur);
+
+    var line;
+    if (days === 0) {
+      line = "Hello, a reminder that invoice of " + money(amount, cur) +
+        " is due on " + el.due.value + ". Thank you.";
+    } else {
+      line = "Hello, invoice of " + money(amount, cur) + " was due on " + el.due.value +
+        " and is now " + days + (days === 1 ? " day" : " days") + " overdue. " +
+        "Late interest at " + rate + "% per year adds " + money(interest, cur) +
+        (appliedFee > 0 ? " plus a fixed fee of " + money(appliedFee, cur) : "") +
+        ". Total due: " + money(total, cur) + ". Please pay by " + el.paid.value + ". Thank you.";
+    }
+    document.getElementById("reminder").value = line;
+  }
+
+  ids.forEach(function (id) {
+    el[id].addEventListener("input", calc);
+    el[id].addEventListener("change", calc);
+  });
+
+  document.getElementById("copy").addEventListener("click", function () {
+    var box = document.getElementById("reminder");
+    var done = function () {
+      document.getElementById("copied").textContent = "Copied.";
+    };
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(box.value).then(done, function () {
+        box.select(); document.execCommand("copy"); done();
+      });
+    } else {
+      box.select(); document.execCommand("copy"); done();
+    }
+  });
+
+  calc();
+})();
+</script>
+</body>
+</html>
